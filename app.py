@@ -4,7 +4,12 @@ from flask_login import LoginManager, UserMixin, login_user, login_required, log
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime, date  # <--- Crucial Import
 import random # Add this line!
-from flask import Flask, render_template
+import os
+import smtplib
+import threading
+import time
+from email.mime.text import MIMEText
+from sqlalchemy import inspect, text
 
 app = Flask(__name__)
 
@@ -22,6 +27,7 @@ login_manager.login_view = 'login'
 class User(UserMixin, db.Model):
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(150), unique=True, nullable=False)
+    email = db.Column(db.String(150), nullable=True)
     password = db.Column(db.String(150), nullable=False)
     tasks = db.relationship('Task', backref='author', lazy=True)
 
@@ -29,11 +35,84 @@ class Task(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     text = db.Column(db.String(200), nullable=False)
     done = db.Column(db.Boolean, default=False)
+    reminder_time = db.Column(db.DateTime, nullable=True)
+    reminder_sent = db.Column(db.Boolean, default=False)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
 
 @login_manager.user_loader
 def load_user(user_id):
     return User.query.get(int(user_id))
+
+
+def send_email(recipient, subject, body):
+    smtp_username = os.environ.get('MAIL_USERNAME')
+    smtp_password = os.environ.get('MAIL_PASSWORD')
+    smtp_server = os.environ.get('MAIL_SERVER', 'smtp.gmail.com')
+    smtp_port = int(os.environ.get('MAIL_PORT', 587))
+    sender = os.environ.get('MAIL_SENDER', smtp_username)
+
+    if smtp_username and smtp_password and recipient and '@' in recipient:
+        msg = MIMEText(body)
+        msg['Subject'] = subject
+        msg['From'] = sender
+        msg['To'] = recipient
+
+        try:
+            with smtplib.SMTP(smtp_server, smtp_port) as smtp:
+                smtp.starttls()
+                smtp.login(smtp_username, smtp_password)
+                smtp.sendmail(sender, [recipient], msg.as_string())
+            print(f"Email reminder sent to {recipient}")
+            return True
+        except Exception as e:
+            print(f"Email send failed: {e}")
+            print(f"[Reminder] {recipient}: {subject}\n{body}")
+            return False
+
+    print(f"[Reminder] {recipient}: {subject}\n{body}")
+    return True
+
+
+def check_due_reminders():
+    now = datetime.now()
+    due_tasks = Task.query.filter(Task.reminder_time != None, Task.reminder_time <= now, Task.reminder_sent == False).all()
+    for task in due_tasks:
+        user = User.query.get(task.user_id)
+        recipient = user.email if user and user.email else user.username if user and '@' in user.username else None
+        if not recipient:
+            print(f"Skipping reminder for task {task.id}: no valid email address")
+            task.reminder_sent = True
+            db.session.commit()
+            continue
+
+        subject = 'Task Reminder: ' + task.text[:50]
+        body = f"Hi {user.username},\n\nThis is your reminder for the task:\n\n{task.text}\n\nScheduled for: {task.reminder_time.strftime('%b %d, %Y %I:%M %p')}\n\nVisit your dashboard to mark it done."
+        success = send_email(recipient, subject, body)
+        if success:
+            task.reminder_sent = True
+            db.session.commit()
+
+
+def reminder_loop():
+    with app.app_context():
+        while True:
+            check_due_reminders()
+            time.sleep(30)
+
+
+def ensure_schema():
+    inspector = inspect(db.engine)
+    if 'user' in inspector.get_table_names():
+        user_columns = [column['name'] for column in inspector.get_columns('user')]
+        if 'email' not in user_columns:
+            db.session.execute(text('ALTER TABLE user ADD COLUMN email VARCHAR(150)'))
+    if 'task' in inspector.get_table_names():
+        task_columns = [column['name'] for column in inspector.get_columns('task')]
+        if 'reminder_time' not in task_columns:
+            db.session.execute(text('ALTER TABLE task ADD COLUMN reminder_time DATETIME'))
+        if 'reminder_sent' not in task_columns:
+            db.session.execute(text('ALTER TABLE task ADD COLUMN reminder_sent BOOLEAN DEFAULT 0'))
+    db.session.commit()
 
 # --- ROUTES ---
 
@@ -45,6 +124,7 @@ def home():
 def register():
     if request.method == 'POST':
         username = request.form.get('username')
+        email = request.form.get('email')
         password = request.form.get('password')
         
         if User.query.filter_by(username=username).first():
@@ -52,7 +132,7 @@ def register():
             return redirect(url_for('register'))
 
         hashed_password = generate_password_hash(password)
-        new_user = User(username=username, password=hashed_password)
+        new_user = User(username=username, email=email, password=hashed_password)
         
         db.session.add(new_user)
         db.session.commit()
@@ -81,7 +161,7 @@ def login():
 @login_required
 def dashboard():
     # 1. Fetch User's Tasks
-    tasks = Task.query.filter_by(user_id=current_user.id).all()
+    tasks = sorted(Task.query.filter_by(user_id=current_user.id).all(), key=lambda t: t.reminder_time or datetime.max)
     
     # 2. Define Holidays
     all_holidays = [
@@ -124,8 +204,18 @@ def dashboard():
 @login_required
 def add_task():
     task_text = request.form.get('task_text')
+    reminder_date = request.form.get('reminder_date')
+    reminder_time_value = request.form.get('reminder_time')
+    reminder_time = None
+
+    if reminder_date and reminder_time_value:
+        try:
+            reminder_time = datetime.strptime(f"{reminder_date} {reminder_time_value}", '%Y-%m-%d %H:%M')
+        except ValueError:
+            reminder_time = None
+
     if task_text:
-        new_task = Task(text=task_text, done=False, user_id=current_user.id)
+        new_task = Task(text=task_text, done=False, user_id=current_user.id, reminder_time=reminder_time)
         db.session.add(new_task)
         db.session.commit()
     return redirect(url_for('dashboard'))
@@ -151,6 +241,10 @@ def logout():
     return redirect(url_for('login'))
 
 if __name__ == '__main__':
+    port = int(os.environ.get('PORT', 3000))
     with app.app_context():
         db.create_all()
-    app.run(debug=True, port=3000)
+        ensure_schema()
+        reminder_thread = threading.Thread(target=reminder_loop, daemon=True)
+        reminder_thread.start()
+    app.run(debug=False, host='0.0.0.0', port=port)

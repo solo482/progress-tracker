@@ -62,10 +62,15 @@
             </div>
 
             <div class="tasks">
-                <form action="{{ url_for('add_task') }}" method="POST" style="margin-bottom: 20px; display: flex; gap: 10px;">
-                <input type="text" name="task_text" placeholder="Enter a new task..." required style="flex: 1; padding: 10px; border-radius: 4px; border: none;">
-                <button type="submit" style="background: #3498db; color: white; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; font-weight: bold;">Add</button>
+                <form action="{{ url_for('add_task') }}" method="POST" style="margin-bottom: 20px; display: grid; gap: 10px;">
+                    <input type="text" name="task_text" placeholder="Enter a new task..." required style="width: 100%; padding: 10px; border-radius: 4px; border: none;">
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                        <input type="date" name="reminder_date" style="width: 100%; padding: 10px; border-radius: 4px; border: none;" title="Pick a date for the email reminder">
+                        <input type="time" name="reminder_time" style="width: 100%; padding: 10px; border-radius: 4px; border: none;" title="Pick a time for the email reminder">
+                    </div>
+                    <button type="submit" style="background: #3498db; color: white; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; font-weight: bold; width: 160px; justify-self: start;">Add Task</button>
                 </form>
+                <p style="font-size:0.95rem; color:#a0aec0; margin-bottom:16px;">Set a reminder date and time and the app will send a notification email (if you register with an email address).</p>
                 <h2>Tasks</h2>
                 
                 {% for task in tasks %}
@@ -74,7 +79,21 @@
                     <input type="checkbox" id="{{ task.id }}" {% if task.done %}checked{% endif %}>
                     <label for="{{ task.id }}">{{ task.text }}</label>
                     </div>
-                    <a href="{{ url_for('delete_task', id=task.id) }}" style="color: #ff6b4a; text-decoration: none; font-size: 0.9rem;">&#10005; Delete</a>
+                    <div style="text-align: right; max-width: 260px;">
+                        {% if task.reminder_time %}
+                            <div style="font-size:0.85rem; color:#a0aec0;">
+                                Reminder: {{ task.reminder_time.strftime('%b %d, %Y %I:%M %p') }}
+                                {% if task.reminder_sent %}
+                                    • Sent
+                                {% else %}
+                                    • Pending
+                                {% endif %}
+                            </div>
+                        {% else %}
+                            <div style="font-size:0.85rem; color:#a0aec0;">No reminder set</div>
+                        {% endif %}
+                        <a href="{{ url_for('delete_task', id=task.id) }}" style="color: #ff6b4a; text-decoration: none; font-size: 0.9rem; display:block; margin-top:4px;">&#10005; Delete</a>
+                    </div>
                     </div>
                 {% endfor %}
                 </div>

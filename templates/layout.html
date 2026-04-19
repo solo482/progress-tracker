@@ -15,6 +15,16 @@
             --table-row-bg: rgba(255, 255, 255, 0.1);
         }
 
+        .light-theme {
+            --primary-color: #f8f9fa;
+            --secondary-color: #ffffff;
+            --accent-color: #007bff;
+            --text-color: #212529;
+            --task-bg: #ffffff;
+            --table-header-bg: #f8f9fa;
+            --table-row-bg: rgba(0, 0, 0, 0.05);
+        }
+
         /* GLOBAL RESET */
         * { box-sizing: border-box; }
 
@@ -27,6 +37,8 @@
         .nav-right { margin-left: auto; }
         .logout-btn { background: var(--accent-color); color: var(--text-color); border: none; padding: 0.8rem 1.5rem; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 1rem; transition: background 0.2s;}
         .logout-btn:hover { background: #2980b9; }
+        .theme-btn { background: transparent; color: var(--text-color); border: none; padding: 0.8rem; border-radius: 6px; font-size: 1.2rem; cursor: pointer; transition: background 0.2s; margin-right: 1rem; }
+        .theme-btn:hover { background: rgba(255, 255, 255, 0.1); }
         nav a { color: var(--text-color); text-decoration: none; font-weight: bold; font-size: 1.1rem; padding-bottom: 5px;}
         nav a:hover { color: var(--accent-color); }
         nav a.active { color: var(--accent-color); border-bottom: 3px solid var(--accent-color); }
@@ -189,6 +201,7 @@
         </div>
         <div class="nav-right">
             {% if current_user.is_authenticated %}
+                <button id="theme-toggle" class="theme-btn">🌙</button>
                 <a href="{{ url_for('logout') }}">
                     <button class="logout-btn">Log Out</button>
                 </a>
@@ -197,5 +210,24 @@
     </nav>
 
     {% block content %}{% endblock %}
+    <script>
+        const themeToggle = document.getElementById('theme-toggle');
+        const body = document.body;
+
+        // Load theme from localStorage
+        const currentTheme = localStorage.getItem('theme');
+        if (currentTheme) {
+            body.classList.add(currentTheme);
+            themeToggle.textContent = currentTheme === 'light-theme' ? '☀️' : '🌙';
+        }
+
+        // Toggle theme
+        themeToggle.addEventListener('click', () => {
+            body.classList.toggle('light-theme');
+            const isLight = body.classList.contains('light-theme');
+            themeToggle.textContent = isLight ? '☀️' : '🌙';
+            localStorage.setItem('theme', isLight ? 'light-theme' : '');
+        });
+    </script>
 </body>
 </html>
